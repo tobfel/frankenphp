@@ -918,6 +918,7 @@ func testRequestHeaders(t *testing.T, opts *testOptions) {
 
 		assert.Contains(t, body, "[Content-Type] => text/plain")
 		assert.Contains(t, body, fmt.Sprintf("[Frankenphp-I] => %d", i))
+		assert.Contains(t, body, "[Host] => example.com")
 	}, opts)
 }
 
@@ -983,6 +984,25 @@ func TestEnvIsResetInNonWorkerMode(t *testing.T) {
 
 		assert.Equal(t, "test=", getResult, "putenv should be reset across requests")
 	}, &testOptions{})
+}
+
+func TestGetenvWithJIT(t *testing.T) {
+	if runtime.GOARCH == "386" {
+		t.Skip("the OPcache JIT of PHP 8.2 to 8.4 crashes on 32-bit x86 Alpine")
+	}
+
+	runTest(t, func(handler func(http.ResponseWriter, *http.Request), _ *httptest.Server, _ int) {
+		if body, _ := testGet("http://example.com/ini.php?key=opcache.jit", handler, t); body == "opcache.jit:" {
+			t.Skip("OPcache is not loaded")
+		}
+
+		body, _ := testGet("http://example.com/env/getenv-jit.php", handler, t)
+		assert.Equal(t, "secret", body)
+	}, &testOptions{phpIni: map[string]string{
+		"opcache.enable":          "1",
+		"opcache.jit":             "function",
+		"opcache.jit_buffer_size": "16M",
+	}})
 }
 
 // putenv() must stay inside the thread-local sandbox and never mutate the

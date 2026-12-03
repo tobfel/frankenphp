@@ -51,7 +51,10 @@
 #include <sys/types.h>
 #endif
 
-#if PHP_VERSION_ID >= 80600
+/* do_php_cli() only ships in the prebuilt Windows pack's php8embed.lib as an
+ * LTCG (/GL) object, which lld-link cannot consume; Windows keeps using the
+ * emulated CLI (see execute_script_cli). */
+#if PHP_VERSION_ID >= 80600 && !defined(PHP_WIN32)
 #include <sapi/cli/cli.h>
 #endif
 #include "emulate_php_cli.h"
@@ -66,7 +69,12 @@
 #endif
 
 #if defined(PHP_WIN32) && defined(ZTS)
-ZEND_TSRMLS_CACHE_DEFINE()
+/* php8embed.lib's objects are built with ZEND_ENABLE_STATIC_TSRMLS_CACHE and
+ * reference this per-binary TLS cache pointer. The pack headers leave
+ * ZEND_ENABLE_STATIC_TSRMLS_CACHE undefined for consumers, so
+ * ZEND_TSRMLS_CACHE_DEFINE() would expand to nothing and leave the symbol
+ * unresolved; define the cache the same way the PHP binary itself does. */
+TSRMLS_MAIN_CACHE_DEFINE()
 #endif
 
 /**
@@ -917,9 +925,9 @@ PHP_FUNCTION(frankenphp_getenv) {
 
   zval *env_val = frankenphp_lookup_env(ZSTR_VAL(name), ZSTR_LEN(name));
   if (env_val && Z_TYPE_P(env_val) == IS_STRING) {
-    zend_string *str = Z_STR_P(env_val);
-    zend_string_addref(str);
-    RETVAL_STR(str);
+    /* the optimizer types getenv() as returning a fresh string, which JIT
+     * code frees without checking the refcount */
+    RETVAL_STR(zend_string_dup(Z_STR_P(env_val), 0));
   } else {
     RETVAL_FALSE;
   }
@@ -1922,6 +1930,7 @@ static void *php_thread(void *arg) {
 #ifdef PHP_WIN32
   ZEND_TSRMLS_CACHE_UPDATE();
 #endif
+  zend_update_current_locale();
   frankenphp_init_date_globals();
 #endif
 
@@ -2227,7 +2236,10 @@ static void *execute_script_cli(void *arg) {
   pthread_sigmask(SIG_UNBLOCK, &cli_signals, NULL);
 #endif
 
-#if PHP_VERSION_ID >= 80600
+/* On Windows the prebuilt php8embed.lib CLI objects are compiled with /GL
+ * (LTCG), unusable by lld-link; the workflow strips them, so the emulated CLI
+ * below is the only implementation available there. */
+#if PHP_VERSION_ID >= 80600 && !defined(PHP_WIN32)
   return (void *)(intptr_t)do_php_cli(args->argc, args->argv);
 #else
   return (void *)(intptr_t)emulate_script_cli(args);
