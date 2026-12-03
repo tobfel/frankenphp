@@ -68,7 +68,11 @@
 #include "zval.h"
 #endif
 
-#if defined(PHP_WIN32) && defined(ZTS)
+/* OPC: VS17 packs (PHP <= 8.5) define _tsrm_ls_cache in php8embed.lib
+ * (php_embed.obj) themselves; defining it again breaks the link with
+ * "duplicate symbol". opc-windows.yaml detects this and sets the flag. */
+#if defined(PHP_WIN32) && defined(ZTS) &&                                      \
+    !defined(FRANKENPHP_EMBED_DEFINES_TSRMLS_CACHE)
 /* php8embed.lib's objects are built with ZEND_ENABLE_STATIC_TSRMLS_CACHE and
  * reference this per-binary TLS cache pointer. The pack headers leave
  * ZEND_ENABLE_STATIC_TSRMLS_CACHE undefined for consumers, so

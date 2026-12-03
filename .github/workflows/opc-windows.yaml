@@ -157,8 +157,18 @@ jobs:
           "$watcherRoot" >> $env:GITHUB_PATH
           "$phpBin" >> $env:GITHUB_PATH
 
+          # OPC: VS17-Pakete (PHP <= 8.5) definieren _tsrm_ls_cache bereits in php8embed.lib, VS18-Pakete (8.6) nicht.
+          # frankenphp.c definiert es seit Upstream #2860 selbst -> bei VS17 "duplicate symbol". Hier erkennen.
+          $llvmNm = @("C:\Program Files\LLVM\bin\llvm-nm.exe", "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Tools\Llvm\bin\llvm-nm.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $llvmNm) { throw "llvm-nm nicht gefunden" }
+          $extraCFlags = ""
+          if (& $llvmNm "$phpBin\php8embed.lib" 2>$null | Select-String -Pattern '\s[A-TV-Z]\s_tsrm_ls_cache$' -Quiet) {
+            Write-Host "php8embed.lib definiert _tsrm_ls_cache -> FRANKENPHP_EMBED_DEFINES_TSRMLS_CACHE"
+            $extraCFlags = " -DFRANKENPHP_EMBED_DEFINES_TSRMLS_CACHE"
+          }
+
           "PKG_CONFIG_PATH=$vcpkgRoot\lib\pkgconfig" >> $env:GITHUB_ENV
-          "CGO_CFLAGS=-DFRANKENPHP_VERSION=$env:FRANKENPHP_VERSION -I$vcpkgRoot\include -I$watcherRoot -I$phpDevel\include -I$phpDevel\include\main -I$phpDevel\include\TSRM -I$phpDevel\include\Zend -I$phpDevel\include\ext -I$phpDevel\include\win32" >> $env:GITHUB_ENV
+          "CGO_CFLAGS=-DFRANKENPHP_VERSION=$env:FRANKENPHP_VERSION$extraCFlags -I$vcpkgRoot\include -I$watcherRoot -I$phpDevel\include -I$phpDevel\include\main -I$phpDevel\include\TSRM -I$phpDevel\include\Zend -I$phpDevel\include\ext -I$phpDevel\include\win32" >> $env:GITHUB_ENV
           "CGO_LDFLAGS=-L$vcpkgRoot\lib -lbrotlienc -L$watcherRoot -llibwatcher-c -L$phpBin -L$phpDevel\lib -lphp8ts -lphp8embed" >> $env:GITHUB_ENV
         env:
           FRANKENPHP_VERSION: ${{ steps.version.outputs.version }}
