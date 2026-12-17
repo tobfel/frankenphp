@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -29,12 +30,15 @@ type frankenPHPContext struct {
 
 	// idle timeout per body read; zero disables it
 	requestBodyTimeout time.Duration
+	// bytes of the request body read so far, to detect a body shorter than its Content-Length
+	requestBodyRead int64
 
 	docURI         string
 	pathInfo       string
 	scriptName     string
 	scriptFilename string
 	requestURI     string
+	originalURL    *url.URL
 
 	// Whether the final response headers were already sent
 	headersWritten bool
@@ -231,7 +235,15 @@ func (fc *frankenPHPContext) closeContext() {
 
 // validate checks if the request should be outright rejected
 func (fc *frankenPHPContext) validate() error {
-	if strings.Contains(fc.request.URL.Path, "\x00") || escapedPathSelectsAnotherScript(fc.request.URL, fc.splitPath, runtime.GOOS == "windows") {
+	windows := runtime.GOOS == "windows"
+	// rewrites drop the escapes that path matchers saw, so the original URL must be checked too
+	// an opaque target ("x:admin") has an empty path for routing rules but still becomes REQUEST_URI
+	// "?" in the path would end REQUEST_URI early for Phar::webPhar(), which reads the entry up to it
+	if fc.request.URL.Opaque != "" ||
+		(fc.originalURL != nil && fc.originalURL.Opaque != "") ||
+		strings.ContainsAny(fc.request.URL.Path, "\x00?") ||
+		escapedPathSelectsAnotherScript(fc.request.URL, fc.splitPath, windows) ||
+		(fc.originalURL != nil && escapedPathSelectsAnotherScript(fc.originalURL, fc.splitPath, windows)) {
 		fc.reject(ErrInvalidRequestPath)
 
 		return ErrInvalidRequestPath
